@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>我的專案甘特圖</title>
+<meta name="claude:search" content="個人與小型專案用的互動式甘特圖工具，以週為刻度並標示週末與今天。可在頁面上新增、編輯、拖曳任務，設定里程碑、進度百分比與任務相依箭頭，依負責人或類別上色。資料自動保存在瀏覽器，並可匯出 PNG 圖片或 PDF。也稱為專案時程表、進度排程表。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{
+  --bg:#F2F4F7; --surface:#FFFFFF; --ink:#1B2333; --muted:#667085; --line:#DDE2EA;
+  --weekend:#EBEEF3; --weekhead:#F7F8FA; --accent:#3557C9; --today:#E5484D; --conflict:#E5484D;
+  --arrow:#8A94A6; --hover:rgba(53,87,201,.07); --shadow:0 8px 30px rgba(20,30,50,.14);
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#11151C; --surface:#191F29; --ink:#E5E9F0; --muted:#8C95A6; --line:#2A3241;
+    --weekend:#151A22; --weekhead:#1D2430; --accent:#8AA6F2; --today:#FF6B6F; --conflict:#FF6B6F;
+    --arrow:#6B7486; --hover:rgba(138,166,242,.08); --shadow:0 8px 30px rgba(0,0,0,.5);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#11151C; --surface:#191F29; --ink:#E5E9F0; --muted:#8C95A6; --line:#2A3241;
+  --weekend:#151A22; --weekhead:#1D2430; --accent:#8AA6F2; --today:#FF6B6F; --conflict:#FF6B6F;
+  --arrow:#6B7486; --hover:rgba(138,166,242,.08); --shadow:0 8px 30px rgba(0,0,0,.5);
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+#title{font-size:20px;font-weight:700;border:1px solid transparent;background:transparent;padding:4px 8px;border-radius:6px;min-width:0;width:min(320px,100%)}
+#title:hover{border-color:var(--line)}
+#title:focus{border-color:var(--accent);outline:none}
+.grow{flex:1}
+.group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--surface);padding:6px 12px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] .btn.primary{color:#11151C}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.primary{color:#11151C}}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:6px 10px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--surface)}
+.lbl{color:var(--muted);font-size:13px}
+.chk{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.chk input{accent-color:var(--accent);margin:0}
+
+#legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 18px;font-size:13px;color:var(--muted)}
+#legend span{display:inline-flex;align-items:center;gap:6px}
+#legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+
+#board{flex:1;min-height:0;overflow:auto;margin:0 18px 18px;border:1px solid var(--line);border-radius:10px;background:var(--surface);position:relative}
+#inner{display:flex;width:max-content;min-width:100%}
+#left{position:sticky;left:0;z-index:2;background:var(--surface);border-right:1px solid var(--line);box-shadow:4px 0 8px -6px rgba(0,0,0,.18)}
+#right{position:relative}
+#right svg,#left svg{display:block}
+.row-hit{cursor:pointer}
+.row-hit:hover rect.rowbg{fill:var(--hover)}
+.bar{cursor:grab}
+.bar.dragging{cursor:grabbing}
+.grip{cursor:ew-resize}
+
+#empty{padding:40px 24px;text-align:center;color:var(--muted)}
+
+/* editor drawer */
+#editor{position:fixed;top:0;right:0;bottom:0;width:min(380px,100%);background:var(--surface);border-left:1px solid var(--line);box-shadow:var(--shadow);z-index:20;transform:translateX(105%);transition:transform .2s ease;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#editor.open{transform:none}
+@media (prefers-reduced-motion:reduce){#editor{transition:none}}
+#editor .ehead{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)}
+#editor h2{margin:0;font-size:16px}
+#editor .ebody{padding:16px 18px;overflow:auto;flex:1;display:grid;gap:14px;align-content:start}
+.field{display:grid;gap:5px}
+.field label,.field .flabel{font-size:12.5px;color:var(--muted)}
+.field input[type=text],.field input[type=date],.field input[type=number],.field select{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 9px;width:100%}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.range{display:flex;gap:10px;align-items:center}
+.range input{flex:1;accent-color:var(--accent)}
+.range output{width:44px;text-align:right;font-family:"Barlow Condensed",sans-serif;font-size:16px;font-weight:600}
+.deps{border:1px solid var(--line);border-radius:7px;max-height:180px;overflow:auto;padding:4px 0}
+.deps label{display:flex;gap:8px;align-items:center;padding:5px 10px;font-size:13.5px;color:var(--ink);cursor:pointer}
+.deps label:hover{background:var(--hover)}
+.hint{font-size:12.5px;color:var(--muted);margin:0}
+.warn{color:var(--conflict)}
+.efoot{display:flex;gap:8px;padding:14px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+.btn.danger{color:var(--conflict)}
+.btn.danger.armed{background:var(--conflict);border-color:var(--conflict);color:#fff}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:30}
+#toast.show{opacity:1}
+@media (max-width:640px){
+  header{padding:12px}
+  #board{margin:0 8px 8px}
+  #legend{padding:8px 12px}
+}
+@media print{
+  header .group,#editor,#toast{display:none!important}
+  #board{overflow:visible;border:0;margin:0}
+  #left{position:static;box-shadow:none}
+  body{background:#fff}
+}
+</style>
+</head>
+<body>
+<header>
+  <input id="title" aria-label="專案名稱" value="我的專案">
+  <div class="group">
+    <button class="btn primary" id="addTask">新增任務</button>
+    <button class="btn" id="addMs">新增里程碑</button>
+  </div>
+  <div class="grow"></div>
+  <div class="group">
+    <span class="lbl">上色依據</span>
+    <div class="seg" role="group" aria-label="上色依據">
+      <button data-color="assignee" aria-pressed="true">負責人</button>
+      <button data-color="category" aria-pressed="false">類別</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="autoSch"> 依相依關係自動排程</label>
+    <button class="btn" id="goToday">跳到今天</button>
+  </div>
+  <div class="group" id="exportGroup">
+    <button class="btn" id="exPng">匯出 PNG</button>
+    <button class="btn" id="exPdf">匯出 PDF</button>
+  </div>
+</header>
+<div id="legend"></div>
+<div id="board">
+  <div id="inner"><div id="left"></div><div id="right"></div></div>
+</div>
+
+<aside id="editor" aria-hidden="true">
+  <div class="ehead"><h2 id="eTitle">編輯任務</h2><button class="btn" id="eClose">關閉</button></div>
+  <div class="ebody">
+    <div class="field"><label for="fName">名稱</label><input type="text" id="fName"></div>
+    <div class="field"><label for="fType">類型</label>
+      <select id="fType"><option value="task">任務</option><option value="milestone">里程碑</option></select></div>
+    <div class="two">
+      <div class="field"><label for="fStart" id="lStart">開始日期</label><input type="date" id="fStart"></div>
+      <div class="field" id="durField"><label for="fDur">工作日天數</label><input type="number" id="fDur" min="1" max="500"></div>
+    </div>
+    <p class="hint" id="endHint"></p>
+    <div class="field" id="progField"><span class="flabel">進度</span>
+      <div class="range"><input type="range" id="fProg" min="0" max="100" step="5" aria-label="進度"><output id="oProg">0%</output></div></div>
+    <div class="two">
+      <div class="field"><label for="fWho">負責人</label><input type="text" id="fWho" list="whoList"></div>
+      <div class="field"><label for="fCat">類別</label><input type="text" id="fCat" list="catList"></div>
+    </div>
+    <datalist id="whoList"></datalist><datalist id="catList"></datalist>
+    <div class="field"><span class="flabel">要等這些項目完成後才開始</span><div class="deps" id="fDeps"></div>
+      <p class="hint" id="depWarn"></p></div>
+  </div>
+  <div class="efoot">
+    <button class="btn" id="eUp">上移</button>
+    <button class="btn" id="eDown">下移</button>
+    <div class="grow"></div>
+    <button class="btn danger" id="eDel">刪除</button>
+  </div>
+</aside>
+<div id="toast" role="status"></div>
+
+<script>
+(function(){
+'use strict';
+const DAY=22, ROW=40, HEAD=58, LEFTW=330;
+const COLS=[{k:'name',x:14,w:170,t:'任務'},{k:'who',x:186,w:62,t:'負責人'},{k:'dur',x:252,w:36,t:'工作日'},{k:'prog',x:292,w:34,t:'進度'}];
+const PALETTE=['#3D6FD9','#E3A12F','#2E9C7A','#8C5BD6','#D2477A','#3AA0C4','#7E8F35','#C85A3C'];
+const KEY='gantt-weekly-v1';
+const WD=['日','一','二','三','四','五','六'];
+
+/* ---------- dates (integers = days since epoch, UTC) ---------- */
+const toDay=s=>{const[a,b,c]=s.split('-').map(Number);return Math.round(Date.UTC(a,b-1,c)/864e5)};
+const toStr=d=>new Date(d*864e5).toISOString().slice(0,10);
+const wday=d=>((d+4)%7+7)%7; // 0 = Sunday
+const isWe=d=>{const w=wday(d);return w===0||w===6};
+const monday=d=>d-((wday(d)+6)%7);
+const snapFwd=d=>{while(isWe(d))d++;return d};
+const snapBack=d=>{while(isWe(d))d--;return d};
+const endOf=(s,n)=>{let d=s,c=1;while(c<n){d++;if(!isWe(d))c++}return d};
+const workdays=(a,b)=>{let c=0;for(let d=a;d<=b;d++)if(!isWe(d))c++;return Math.max(1,c)};
+const md=d=>{const x=new Date(d*864e5);return (x.getUTCMonth()+1)+'/'+x.getUTCDate()};
+const todayDay=()=>{const n=new Date();return Math.round(Date.UTC(n.getFullYear(),n.getMonth(),n.getDate())/864e5)};
+const isoWeek=d=>{const x=new Date(d*864e5);const t=new Date(Date.UTC(x.getUTCFullYear(),x.getUTCMonth(),x.getUTCDate()));t.setUTCDate(t.getUTCDate()+4-(t.getUTCDay()||7));const y0=new Date(Date.UTC(t.getUTCFullYear(),0,1));return Math.ceil(((t-y0)/864e5+1)/7)};
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>'t'+Math.random().toString(36).slice(2,9);
+
+/* ---------- state ---------- */
+function seed(){
+  const m=monday(todayDay())-7;
+  const S=n=>toStr(snapFwd(m+n));
+  return {title:'網站改版計畫',colorBy:'assignee',tasks:[
+    {id:'a',name:'需求整理',type:'task',start:S(0),dur:3,progress:100,who:'我',cat:'規劃',deps:[]},
+    {id:'b',name:'競品研究',type:'task',start:S(3),dur:4,progress:80,who:'我',cat:'規劃',deps:['a']},
+    {id:'c',name:'線框圖',type:'task',start:S(9),dur:5,progress:40,who:'小安',cat:'設計',deps:['b']},
+    {id:'d',name:'設計定稿',type:'milestone',start:S(16),dur:0,progress:0,who:'小安',cat:'設計',deps:['c']},
+    {id:'e',name:'內容撰寫',type:'task',start:S(9),dur:6,progress:20,who:'我',cat:'內容',deps:['b']},
+    {id:'f',name:'前端開發',type:'task',start:S(17),dur:10,progress:0,who:'阿哲',cat:'開發',deps:['d']},
+    {id:'g',name:'測試與修正',type:'task',start:S(31),dur:4,progress:0,who:'阿哲',cat:'開發',deps:['f','e']},
+    {id:'h',name:'正式上線',type:'milestone',start:S(37),dur:0,progress:0,who:'阿哲',cat:'開發',deps:['g']}
+  ]};
+}
+let state;
+try{const raw=localStorage.getItem(KEY);state=raw?JSON.parse(raw):null}catch(e){state=null}
+if(!state||!Array.isArray(state.tasks))state=seed();
+let saveTimer;
+function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}},200)}
+
+const byId=id=>state.tasks.find(t=>t.id===id);
+const sDay=t=>toDay(t.start);
+const eDay=t=>t.type==='milestone'?sDay(t):endOf(sDay(t),t.dur);
+
+/* ---------- auto schedule: push dependents later, never earlier ---------- */
+const auto=()=>state.autoSchedule!==false;
+function cascade(){
+  const changed=new Set();
+  for(let pass=0;pass<=state.tasks.length;pass++){
+    let any=false;
+    state.tasks.forEach(t=>{
+      let earliest=null;
+      (t.deps||[]).forEach(pid=>{const p=byId(pid);if(!p)return;const e=p.type==='milestone'?eDay(p):eDay(p)+1;earliest=earliest===null?e:Math.max(earliest,e)});
+      if(earliest===null)return;
+      earliest=snapFwd(earliest);
+      if(sDay(t)<earliest){t.start=toStr(earliest);changed.add(t.id);any=true}
+    });
+    if(!any)break;
+  }
+  return changed;
+}
+
+/* ---------- colors ---------- */
+function colorMap(){
+  const key=state.colorBy==='category'?'cat':'who';
+  const names=[];state.tasks.forEach(t=>{const n=(t[key]||'').trim()||'未指定';if(!names.includes(n))names.push(n)});
+  const map={};names.forEach((n,i)=>map[n]=PALETTE[i%PALETTE.length]);
+  return {map,key,names};
+}
+const colorOf=(t,cm)=>cm.map[(t[cm.key]||'').trim()||'未指定'];
+
+/* ---------- theme ---------- */
+function theme(forExport){
+  if(forExport)return{surface:'#FFFFFF',ink:'#1B2333',muted:'#667085',line:'#DDE2EA',weekend:'#EBEEF3',weekhead:'#F7F8FA',today:'#E5484D',conflict:'#E5484D',arrow:'#8A94A6'};
+  const cs=getComputedStyle(document.documentElement),g=n=>cs.getPropertyValue('--'+n).trim();
+  return{surface:g('surface'),ink:g('ink'),muted:g('muted'),line:g('line'),weekend:g('weekend'),weekhead:g('weekhead'),today:g('today'),conflict:g('conflict'),arrow:g('arrow')};
+}
+const FONT='"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif';
+const NUMF='"Barlow Condensed","Arial Narrow",sans-serif';
+
+/* ---------- range ---------- */
+function range(){
+  const td=todayDay();let lo=td,hi=td;
+  state.tasks.forEach(t=>{lo=Math.min(lo,sDay(t));hi=Math.max(hi,eDay(t))});
+  const from=monday(lo)-7, to=monday(hi)+7*3-1;
+  return{from,to,days:to-from+1};
+}
+
+function fit(str,max){
+  let w=0,out='';
+  for(const ch of String(str)){const cw=/[\u2E80-\uFFFF]/.test(ch)?13.5:7.4;if(w+cw>max){return out+'…'}w+=cw;out+=ch}
+  return out;
+}
+
+/* ---------- render: left table ---------- */
+function leftSVG(th,cm){
+  const H=HEAD+state.tasks.length*ROW;
+  let s=`<rect width="${LEFTW}" height="${H}" fill="${th.surface}"/>`;
+  s+=`<rect width="${LEFTW}" height="${HEAD}" fill="${th.weekhead}"/>`;
+  COLS.forEach(c=>{s+=`<text x="${c.k==='name'?c.x:c.x+c.w/2}" y="${HEAD-14}" font-size="12" fill="${th.muted}" text-anchor="${c.k==='name'?'start':'middle'}" font-family='${FONT}'>${c.t}</text>`});
+  s+=`<line x1="0" x2="${LEFTW}" y1="${HEAD-.5}" y2="${HEAD-.5}" stroke="${th.line}"/>`;
+  state.tasks.forEach((t,i)=>{
+    const y=HEAD+i*ROW, cy=y+ROW/2+5, col=colorOf(t,cm), ms=t.type==='milestone';
+    s+=`<g class="row-hit" data-row="${esc(t.id)}" tabindex="0" role="button" aria-label="編輯 ${esc(t.name)}">`;
+    s+=`<rect class="rowbg" x="0" y="${y}" width="${LEFTW}" height="${ROW}" fill="transparent"/>`;
+    s+=ms?`<path d="M${COLS[0].x+4} ${y+ROW/2-5}l5 5-5 5-5-5z" fill="${col}"/>`:`<rect x="${COLS[0].x}" y="${y+ROW/2-5}" width="9" height="10" rx="2" fill="${col}"/>`;
+    s+=`<text x="${COLS[0].x+16}" y="${cy}" font-size="14" fill="${th.ink}" font-family='${FONT}' font-weight="${ms?700:500}">${esc(fit(t.name||'未命名',COLS[0].w-18))}</text>`;
+    s+=`<text x="${COLS[1].x+COLS[1].w/2}" y="${cy}" font-size="13" fill="${th.muted}" text-anchor="middle" font-family='${FONT}'>${esc(fit(t.who||'—',COLS[1].w))}</text>`;
+    s+=`<text x="${COLS[2].x+COLS[2].w/2}" y="${cy}" font-size="15" fill="${th.ink}" text-anchor="middle" font-family='${NUMF}' font-weight="600">${ms?'—':t.dur}</text>`;
+    s+=`<text x="${COLS[3].x+COLS[3].w/2}" y="${cy}" font-size="15" fill="${t.progress>=100?th.muted:th.ink}" text-anchor="middle" font-family='${NUMF}' font-weight="600">${ms?'—':t.progress+'%'}</text>`;
+    s+=`<line x1="0" x2="${LEFTW}" y1="${y+ROW-.5}" y2="${y+ROW-.5}" stroke="${th.line}" stroke-opacity=".6"/>`;
+    s+=`</g>`;
+  });
+  return{w:LEFTW,h:H,body:s};
+}
+
+/* ---------- render: timeline ---------- */
+function rightSVG(th,cm,R){
+  const W=R.days*DAY, H=HEAD+state.tasks.length*ROW, td=todayDay();
+  const X=d=>(d-R.from)*DAY;
+  let s=`<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4 0 8z" fill="${th.arrow}"/></marker><marker id="ahc" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4 0 8z" fill="${th.conflict}"/></marker></defs>`;
+  s+=`<rect width="${W}" height="${H}" fill="${th.surface}"/>`;
+  // weekends + header
+  s+=`<rect width="${W}" height="${HEAD}" fill="${th.weekhead}"/>`;
+  for(let d=R.from;d<=R.to;d++){
+    const x=X(d);
+    if(isWe(d))s+=`<rect x="${x}" y="${HEAD-24}" width="${DAY}" height="${H-HEAD+24}" fill="${th.weekend}"/>`;
+    s+=`<text x="${x+DAY/2}" y="${HEAD-8}" font-size="11" fill="${d===td?th.today:th.muted}" text-anchor="middle" font-family='${FONT}' font-weight="${d===td?700:400}">${WD[wday(d)]}</text>`;
+    if(wday(d)===1){
+      s+=`<line x1="${x+.5}" x2="${x+.5}" y1="0" y2="${H}" stroke="${th.line}"/>`;
+      s+=`<text x="${x+8}" y="21" font-size="17" fill="${th.ink}" font-family='${NUMF}' font-weight="700">第${isoWeek(d)}週</text>`;
+      s+=`<text x="${x+DAY*7-8}" y="21" font-size="14" fill="${th.muted}" text-anchor="end" font-family='${NUMF}' font-weight="500">${md(d)}–${md(d+6)}</text>`;
+    }
+  }
+  s+=`<line x1="0" x2="${W}" y1="${HEAD-24.5}" y2="${HEAD-24.5}" stroke="${th.line}" stroke-opacity=".6"/>`;
+  s+=`<line x1="0" x2="${W}" y1="${HEAD-.5}" y2="${HEAD-.5}" stroke="${th.line}"/>`;
+  state.tasks.forEach((t,i)=>{s+=`<line x1="0" x2="${W}" y1="${HEAD+(i+1)*ROW-.5}" y2="${HEAD+(i+1)*ROW-.5}" stroke="${th.line}" stroke-opacity=".6"/>`});
+  // today
+  if(td>=R.from&&td<=R.to){const x=X(td)+DAY/2;s+=`<line x1="${x}" x2="${x}" y1="${HEAD}" y2="${H}" stroke="${th.today}" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="${x-17}" y="${HEAD+2}" width="34" height="17" rx="8.5" fill="${th.today}"/><text x="${x}" y="${HEAD+14.5}" font-size="11" fill="#fff" text-anchor="middle" font-family='${FONT}' font-weight="700">今天</text>`}
+  // arrows
+  const idx={};state.tasks.forEach((t,i)=>idx[t.id]=i);
+  state.tasks.forEach((t,i)=>{(t.deps||[]).forEach(pid=>{
+    const p=byId(pid);if(!p)return;
+    const pe=eDay(p), ts=sDay(t), conflict=p.type==='milestone'?ts<pe:ts<=pe;
+    const x1=p.type==='milestone'?X(pe)+DAY/2+8:X(pe)+DAY, y1=HEAD+idx[pid]*ROW+ROW/2;
+    const x2=t.type==='milestone'?X(ts)+DAY/2-9:X(ts), y2=HEAD+i*ROW+ROW/2;
+    let d;
+    if(x2-10>=x1+6){d=`M${x1} ${y1}H${x2-10}V${y2}H${x2-1}`}
+    else{const ym=y2>y1?HEAD+i*ROW+2:HEAD+(i+1)*ROW-2;d=`M${x1} ${y1}H${x1+8}V${ym}H${x2-12}V${y2}H${x2-1}`}
+    s+=`<path d="${d}" fill="none" stroke="${conflict?th.conflict:th.arrow}" stroke-width="1.4" marker-end="url(#${conflict?'ahc':'ah'})"/>`;
+  })});
+  // bars
+  state.tasks.forEach((t,i)=>{
+    const col=colorOf(t,cm), y=HEAD+i*ROW, cy=y+ROW/2;
+    if(t.type==='milestone'){
+      const x=X(sDay(t))+DAY/2;
+      s+=`<g class="bar" data-id="${esc(t.id)}" data-part="body"><rect x="${x-14}" y="${y+4}" width="28" height="${ROW-8}" fill="transparent"/><path d="M${x} ${cy-10}L${x+10} ${cy} ${x} ${cy+10} ${x-10} ${cy}z" fill="${col}" stroke="${th.surface}" stroke-width="1.5"/></g>`;
+      s+=`<text x="${x+16}" y="${cy+4.5}" font-size="12.5" fill="${th.ink}" font-family='${FONT}' font-weight="700">${esc(fit(t.name,200))}  ${md(sDay(t))}</text>`;
+      return;
+    }
+    const x=X(sDay(t)), w=(eDay(t)-sDay(t)+1)*DAY, bh=22, by=cy-bh/2, pw=w*Math.min(100,t.progress)/100;
+    s+=`<g class="bar" data-id="${esc(t.id)}" data-part="body">`;
+    s+=`<rect x="${x+1}" y="${by}" width="${w-2}" height="${bh}" rx="5" fill="${col}" fill-opacity=".28"/>`;
+    if(pw>0)s+=`<clipPath id="cp${i}"><rect x="${x+1}" y="${by}" width="${w-2}" height="${bh}" rx="5"/></clipPath><rect x="${x+1}" y="${by}" width="${pw}" height="${bh}" fill="${col}" clip-path="url(#cp${i})"/>`;
+    if(w>44)s+=`<text x="${x+8}" y="${cy+5}" font-size="14" fill="${pw>30?'#fff':th.ink}" font-family='${NUMF}' font-weight="700">${t.progress}%</text>`;
+    s+=`</g>`;
+    s+=`<g class="grip" data-id="${esc(t.id)}" data-part="end"><rect x="${x+w-10}" y="${by-2}" width="12" height="${bh+4}" fill="transparent"/><line x1="${x+w-5}" x2="${x+w-5}" y1="${cy-5}" y2="${cy+5}" stroke="${th.surface}" stroke-opacity=".9" stroke-width="1.5"/></g>`;
+    s+=`<text x="${x+w+8}" y="${cy+4.5}" font-size="12.5" fill="${th.muted}" font-family='${FONT}'>${esc(fit(t.name,180))}</text>`;
+  });
+  return{w:W,h:H,body:s};
+}
+
+/* ---------- main render ---------- */
+const $=id=>document.getElementById(id);
+let R;
+function render(){
+  const th=theme(false), cm=colorMap();
+  R=range();
+  document.title=(state.title||'甘特圖')+'｜甘特圖';
+  $('title').value=state.title||'';
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.color===state.colorBy));
+  $('autoSch').checked=auto();
+  const L=leftSVG(th,cm), Rt=rightSVG(th,cm,R);
+  $('left').innerHTML=`<svg width="${L.w}" height="${L.h}" viewBox="0 0 ${L.w} ${L.h}" xmlns="http://www.w3.org/2000/svg">${L.body}</svg>`;
+  $('right').innerHTML=`<svg width="${Rt.w}" height="${Rt.h}" viewBox="0 0 ${Rt.w} ${Rt.h}" xmlns="http://www.w3.org/2000/svg">${Rt.body}</svg>`;
+  if(!state.tasks.length)$('right').insertAdjacentHTML('beforeend','<div id="empty" style="position:absolute;top:70px;left:24px">還沒有任何任務。按「新增任務」開始安排時程。</div>');
+  // legend
+  const lg=$('legend');lg.textContent='';
+  cm.names.forEach(n=>{const sp=document.createElement('span');const i=document.createElement('i');i.style.background=cm.map[n];sp.append(i,document.createTextNode(n));lg.append(sp)});
+  const hint=document.createElement('span');hint.style.marginLeft='auto';hint.textContent='拖曳色條移動日期，拖右端調整長度，點一下編輯';lg.append(hint);
+}
+
+/* ---------- drag ---------- */
+let drag=null;
+$('right').addEventListener('pointerdown',e=>{
+  const g=e.target.closest('[data-part]');if(!g||e.button>0)return;
+  const t=byId(g.dataset.id);if(!t)return;
+  e.preventDefault();
+  drag={id:t.id,part:g.dataset.part,x0:e.clientX,s0:sDay(t),e0:eDay(t),moved:false,last:0,snap:state.tasks.map(x=>[x.id,x.start])};
+  $('right').setPointerCapture(e.pointerId);
+});
+$('right').addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const dx=e.clientX-drag.x0;if(Math.abs(dx)>3)drag.moved=true;
+  if(!drag.moved)return;
+  const delta=Math.round(dx/DAY);
+  if(delta===drag.last)return;
+  drag.last=delta;
+  drag.snap.forEach(([id,s])=>{const x=byId(id);if(x)x.start=s});
+  const t=byId(drag.id);
+  if(drag.part==='body'){
+    t.start=toStr(t.type==='milestone'?drag.s0+delta:snapFwd(drag.s0+delta));
+  }else{
+    t.dur=workdays(drag.s0,snapBack(Math.max(drag.s0,drag.e0+delta)));
+  }
+  if(auto())cascade();
+  render();
+});
+function endDrag(){
+  if(!drag)return;
+  const d=drag;drag=null;
+  if(d.moved){
+    const n=d.snap.filter(([id,s])=>id!==d.id&&byId(id)&&byId(id).start!==s).length;
+    if(n)toast(`已自動往後調整 ${n} 個項目`);
+    save();render();if(editingId===d.id)fillEditor();
+  }else openEditor(d.id);
+}
+$('right').addEventListener('pointerup',endDrag);
+$('right').addEventListener('pointercancel',endDrag);
+
+$('left').addEventListener('click',e=>{const g=e.target.closest('[data-row]');if(g)openEditor(g.dataset.row)});
+$('left').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const g=e.target.closest('[data-row]');if(g){e.preventDefault();openEditor(g.dataset.row)}}});
+
+/* ---------- editor ---------- */
+let editingId=null, delArmed=false;
+function openEditor(id){editingId=id;delArmed=false;fillEditor();$('editor').classList.add('open');$('editor').setAttribute('aria-hidden','false');setTimeout(()=>$('fName').focus(),50)}
+function closeEditor(){editingId=null;$('editor').classList.remove('open');$('editor').setAttribute('aria-hidden','true')}
+function fillEditor(){
+  const t=byId(editingId);if(!t){closeEditor();return}
+  const ms=t.type==='milestone';
+  $('eTitle').textContent=ms?'編輯里程碑':'編輯任務';
+  $('fName').value=t.name;$('fType').value=t.type;$('fStart').value=t.start;
+  $('lStart').textContent=ms?'日期':'開始日期';
+  $('durField').style.display=ms?'none':'';$('progField').style.display=ms?'none':'';
+  $('fDur').value=t.dur;$('fProg').value=t.progress;$('oProg').textContent=t.progress+'%';
+  $('fWho').value=t.who||'';$('fCat').value=t.cat||'';
+  $('endHint').textContent=ms?'':`結束於 ${toStr(eDay(t))}（週${WD[wday(eDay(t))]}），週末不計入工期`;
+  const fillList=(el,key)=>{el.textContent='';[...new Set(state.tasks.map(x=>x[key]).filter(Boolean))].forEach(v=>{const o=document.createElement('option');o.value=v;el.append(o)})};
+  fillList($('whoList'),'who');fillList($('catList'),'cat');
+  const box=$('fDeps');box.textContent='';
+  const others=state.tasks.filter(x=>x.id!==t.id);
+  if(!others.length){box.innerHTML='<p class="hint" style="padding:6px 10px">沒有其他項目可以選。</p>'}
+  others.forEach(o=>{
+    const lb=document.createElement('label'),cb=document.createElement('input');
+    cb.type='checkbox';cb.checked=(t.deps||[]).includes(o.id);cb.dataset.dep=o.id;
+    lb.append(cb,document.createTextNode((o.type==='milestone'?'◆ ':'')+(o.name||'未命名')));box.append(lb);
+  });
+  const late=(t.deps||[]).map(byId).filter(p=>p&&(p.type==='milestone'?sDay(t)<eDay(p):sDay(t)<=eDay(p)));
+  const w=$('depWarn');
+  if(late.length){w.className='hint warn';w.textContent=`開始得太早：「${late.map(p=>p.name).join('、')}」還沒完成。紅色箭頭標出了這個衝突。`;}
+  else{w.className='hint';w.textContent='';}
+  const i=state.tasks.indexOf(t);$('eUp').disabled=i===0;$('eDown').disabled=i===state.tasks.length-1;
+  $('eDel').textContent='刪除';$('eDel').classList.remove('armed');
+}
+function upd(fn){
+  const t=byId(editingId);if(!t)return;fn(t);
+  if(auto()){
+    const c=cascade();
+    if(c.has(t.id))toast('開始日已移到前置項目完成之後');
+    c.delete(t.id);
+    if(c.size)toast(`已自動往後調整 ${c.size} 個項目`);
+  }
+  save();render();
+}
+$('fName').addEventListener('input',e=>upd(t=>t.name=e.target.value));
+$('fWho').addEventListener('input',e=>upd(t=>t.who=e.target.value));
+$('fCat').addEventListener('input',e=>upd(t=>t.cat=e.target.value));
+$('fType').addEventListener('change',e=>{upd(t=>{t.type=e.target.value;if(t.type==='task'){t.dur=t.dur||3;t.start=toStr(snapFwd(sDay(t)))}});fillEditor()});
+$('fStart').addEventListener('change',e=>{if(!e.target.value)return;upd(t=>{t.start=t.type==='milestone'?e.target.value:toStr(snapFwd(toDay(e.target.value)))});fillEditor()});
+$('fDur').addEventListener('change',e=>{const v=Math.max(1,Math.min(500,parseInt(e.target.value)||1));upd(t=>t.dur=v);fillEditor()});
+$('fProg').addEventListener('input',e=>{$('oProg').textContent=e.target.value+'%';upd(t=>t.progress=+e.target.value)});
+$('fDeps').addEventListener('change',e=>{if(!e.target.dataset.dep)return;upd(t=>{const s=new Set(t.deps||[]);e.target.checked?s.add(e.target.dataset.dep):s.delete(e.target.dataset.dep);t.deps=[...s]});fillEditor()});
+$('eClose').addEventListener('click',closeEditor);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&editingId)closeEditor()});
+function move(dir){const i=state.tasks.findIndex(t=>t.id===editingId),j=i+dir;if(j<0||j>=state.tasks.length)return;[state.tasks[i],state.tasks[j]]=[state.tasks[j],state.tasks[i]];save();render();fillEditor()}
+$('eUp').addEventListener('click',()=>move(-1));
+$('eDown').addEventListener('click',()=>move(1));
+$('eDel').addEventListener('click',()=>{
+  if(!delArmed){delArmed=true;$('eDel').textContent='再按一次確認刪除';$('eDel').classList.add('armed');return}
+  const id=editingId;state.tasks=state.tasks.filter(t=>t.id!==id);state.tasks.forEach(t=>t.deps=(t.deps||[]).filter(d=>d!==id));
+  save();closeEditor();render();toast('已刪除');
+});
+
+/* ---------- header actions ---------- */
+function addItem(type){
+  const last=state.tasks[state.tasks.length-1];
+  const t={id:uid(),name:type==='milestone'?'新里程碑':'新任務',type,start:toStr(snapFwd(todayDay())),dur:type==='milestone'?0:5,progress:0,who:last?last.who:'',cat:last?last.cat:'',deps:[]};
+  state.tasks.push(t);save();render();openEditor(t.id);
+  requestAnimationFrame(()=>{$('fName').select()});
+}
+$('addTask').addEventListener('click',()=>addItem('task'));
+$('addMs').addEventListener('click',()=>addItem('milestone'));
+$('title').addEventListener('input',e=>{state.title=e.target.value;document.title=(state.title||'甘特圖')+'｜甘特圖';save()});
+document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{state.colorBy=b.dataset.color;save();render()}));
+$('autoSch').addEventListener('change',e=>{
+  state.autoSchedule=e.target.checked;
+  if(state.autoSchedule){const c=cascade();toast(c.size?`已開啟自動排程，往後調整了 ${c.size} 個項目`:'已開啟自動排程')}
+  else toast('已關閉自動排程，衝突會以紅色箭頭標示');
+  save();render();if(editingId)fillEditor();
+});
+function scrollToToday(smooth){const x=(todayDay()-R.from)*DAY;const b=$('board');b.scrollTo({left:Math.max(0,x-(b.clientWidth-LEFTW)/3),behavior:smooth?'smooth':'auto'})}
+$('goToday').addEventListener('click',()=>scrollToToday(true));
+
+let toastT;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2200)}
+
+/* ---------- export ---------- */
+let downloads=null;
+$('exportGroup').style.display='none';
+if(window.claude&&typeof window.claude.use==='function'){
+  window.claude.use('downloads').then(d=>{downloads=d;if(d)$('exportGroup').style.display=''}).catch(()=>{});
+}
+function exportSVG(){
+  const th=theme(true),cm=colorMap(),Rg=range();
+  const L=leftSVG(th,cm),Rt=rightSVG(th,cm,Rg);
+  const titleH=56, legendH=34, W=L.w+Rt.w, H=titleH+L.h+legendH;
+  let lg='',x=20;
+  cm.names.forEach(n=>{lg+=`<rect x="${x}" y="${titleH+L.h+12}" width="12" height="12" rx="3" fill="${cm.map[n]}"/><text x="${x+18}" y="${titleH+L.h+22.5}" font-size="13" fill="${th.muted}" font-family='${FONT}'>${esc(n)}</text>`;x+=30+fit(n,999).length*14});
+  return{W,H,svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><text x="20" y="36" font-size="22" font-weight="700" fill="${th.ink}" font-family='${FONT}'>${esc(state.title||'甘特圖')}</text><g transform="translate(0 ${titleH})">${L.body}<line x1="${L.w-.5}" x2="${L.w-.5}" y1="0" y2="${L.h}" stroke="${th.line}"/><g transform="translate(${L.w} 0)">${Rt.body}</g></g>${lg}</svg>`};
+}
+function toPngBlob(scale){
+  const {W,H,svg}=exportSVG();
+  return new Promise((res,rej)=>{
+    const img=new Image();
+    img.onload=()=>{const c=document.createElement('canvas');c.width=W*scale;c.height=H*scale;const g=c.getContext('2d');g.scale(scale,scale);g.drawImage(img,0,0);c.toBlob(b=>b?res({blob:b,canvas:c,W,H}):rej(new Error('png')),'image/png')};
+    img.onerror=()=>rej(new Error('svg'));
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  });
+}
+const fname=ext=>((state.title||'甘特圖').replace(/[\\/:*?"<>|]/g,'').trim()||'甘特圖')+'.'+ext;
+function saveErr(err){
+  const c=err&&err.code;
+  if(c==='declined')return;
+  if(c==='rate_limited')toast('已有一個下載視窗開著，請稍後再試');
+  else if(c==='host_unavailable')toast('這個 App 無法儲存檔案，請改用瀏覽器或電腦開啟');
+  else toast('匯出沒有完成，請再試一次');
+}
+$('exPng').addEventListener('click',async()=>{
+  if(!downloads)return;
+  try{const {blob}=await toPngBlob(2);const r=await downloads.save({filename:fname('png'),data:blob});if(r.status==='saved')toast('已匯出 PNG')}catch(e){saveErr(e)}
+});
+$('exPdf').addEventListener('click',async()=>{
+  if(!downloads)return;
+  if(!window.jspdf){toast('PDF 元件還沒載入，請稍候再試');return}
+  try{
+    const {canvas,W,H}=await toPngBlob(2);
+    const pdf=new window.jspdf.jsPDF({orientation:W>=H?'landscape':'portrait',unit:'px',format:[W,H],hotfixes:['px_scaling']});
+    pdf.addImage(canvas.toDataURL('image/png'),'PNG',0,0,W,H);
+    const r=await downloads.save({filename:fname('pdf'),data:pdf.output('blob')});
+    if(r.status==='saved')toast('已匯出 PDF');
+  }catch(e){saveErr(e)}
+});
+
+/* ---------- boot ---------- */
+if(auto()&&cascade().size)save();
+render();
+requestAnimationFrame(()=>scrollToToday(false));
+try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render)}catch(e){}
+new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(render);
+})();
+</script>
+</body>
+</html>
